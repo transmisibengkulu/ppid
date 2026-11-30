@@ -2044,6 +2044,20 @@
         <div class="batik"></div>
         <header class="header">
             <img class="logo" id="brandLogo" alt="Logo TVRI Bengkulu" hidden>
+            <div class="prayer-bar" id="prayerBar" aria-label="Jadwal sholat dan imsakiyah">
+                <svg class="prayer-star" viewBox="0 0 40 40" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><rect x="9" y="9" width="22" height="22"/><rect x="9" y="9" width="22" height="22" transform="rotate(45 20 20)"/><circle cx="20" cy="20" r="5.5"/></g></svg>
+                <div class="prayer-cells">
+                    <div class="prayer-cell" data-key="imsak"><span class="prayer-name">IMSAK</span><strong class="prayer-time" id="prayer-imsak">--.--</strong></div>
+                    <div class="prayer-cell" data-key="subuh"><span class="prayer-name">SUBUH</span><strong class="prayer-time" id="prayer-subuh">--.--</strong></div>
+                    <div class="prayer-cell" data-key="dzuhur"><span class="prayer-name">DZUHUR</span><strong class="prayer-time" id="prayer-dzuhur">--.--</strong></div>
+                    <div class="prayer-cell" data-key="ashar"><span class="prayer-name">ASHAR</span><strong class="prayer-time" id="prayer-ashar">--.--</strong></div>
+                    <div class="prayer-cell" data-key="maghrib"><span class="prayer-name">MAGHRIB</span><strong class="prayer-time" id="prayer-maghrib">--.--</strong></div>
+                    <div class="prayer-cell" data-key="isya"><span class="prayer-name">ISYA</span><strong class="prayer-time" id="prayer-isya">--.--</strong></div>
+                </div>
+                <svg class="prayer-star" viewBox="0 0 40 40" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><rect x="9" y="9" width="22" height="22"/><rect x="9" y="9" width="22" height="22" transform="rotate(45 20 20)"/><circle cx="20" cy="20" r="5.5"/></g></svg>
+                <div class="prayer-title"><span>JADWAL IMSAKIAH</span><strong id="prayerCity">KOTA BENGKULU</strong></div>
+                <svg class="prayer-star" viewBox="0 0 40 40" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><rect x="9" y="9" width="22" height="22"/><rect x="9" y="9" width="22" height="22" transform="rotate(45 20 20)"/><circle cx="20" cy="20" r="5.5"/></g></svg>
+            </div>
             <div class="header-right">
                 <div class="date-clock" id="dateClock">Memuat tanggal dan waktu…</div>
                 <div class="header-weather" id="weatherHeaderPanel" aria-label="Cuaca BMKG">
@@ -2109,7 +2123,7 @@
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.3/dist/hls.min.js"></script>
     <script src="./config.js"></script>
     <script>
-        // TVRI GitHub Pages: jadwal CSV dari Drive dan foto dari Apps Script JSONP; video HANYA dari videos.json di repo GitHub.
+        // TVRI GitHub Pages: jadwal CSV dari Drive dan foto dari Apps Script JSONP; video dari Google Sheets (link Drive) atau videos.json.
         const PHOTO_MS = 15000;
         const MAX_PHOTOS = 15;
         const DISPLAY_CACHE_KEY = 'tvriDisplayDataCacheV1';
@@ -2117,9 +2131,14 @@
         // 'repo' = video dari videos.json pada repositori GitHub.
         // 'live' = siaran OTT TVRI Bengkulu melalui HLS.
         // Tidak ada tombol pilihan sumber pada tampilan publik.
-        const VIDEO_SOURCE_MODE = 'repo';
-        const LIVE_STREAM_URL = 'https://ott.tvri.co.id/Content/HLS/Live/Channel(TVRIBengkulu)/index.m3u8';
+        // Bisa diubah tanpa update repo lewat tab "Pengaturan" di Google Sheet
+        // (baris: Sumber Video | Live / Drive). Nilai config.js hanya cadangan awal.
+        let VIDEO_SOURCE_MODE = normalizeVideoMode(window.TVRI_CONFIG && window.TVRI_CONFIG.VIDEO_SOURCE_MODE) || 'repo';
+        let LIVE_STREAM_URL = String(window.TVRI_CONFIG && window.TVRI_CONFIG.LIVE_STREAM_URL || 'https://ott-balancer.tvri.go.id/live/eds/Bengkulu/hls/Bengkulu.m3u8').trim();
         const VIDEO_MANIFEST_URL = './videos.json';
+        const VIDEO_SHEET_URL = (window.TVRI_CONFIG && window.TVRI_CONFIG.VIDEO_SHEET_URL || '').trim();
+        const VIDEO_SHEET_NAME = (window.TVRI_CONFIG && window.TVRI_CONFIG.VIDEO_SHEET_NAME || '').trim();
+        const GOOGLE_API_KEY = (window.TVRI_CONFIG && window.TVRI_CONFIG.GOOGLE_API_KEY || '').trim();
         const state = {
             programs: [], photos: [], videos: [], runningTexts: [], budget: null,
             videoIndex: 0, videoSignature: '', photoSignature: '', photoIndex: 0,
@@ -2618,12 +2637,37 @@
 
         // Video lokal di GitHub Pages: gunakan path relatif agar project Pages
         // (username.github.io/nama-repo/) dan custom domain sama-sama berfungsi.
+        // Tautan Google Drive (…/file/d/ID/view, open?id=ID, uc?id=ID, atau ID saja)
+        // diubah menjadi URL unduhan langsung yang mendukung streaming (Range),
+        // sehingga tetap diputar oleh <video> yang sama. File harus dibagikan
+        // "Siapa saja yang memiliki link" (Viewer).
+        function driveVideoUrl(value) {
+            let host = '';
+            try { host = new URL(value).hostname; } catch (e) { host = ''; }
+            const isDriveHost = /(^|\.)drive\.google\.com$|(^|\.)docs\.google\.com$|(^|\.)drive\.usercontent\.google\.com$/i.test(host);
+            const isBareId = !host && /^[a-zA-Z0-9_-]{25,}$/.test(value);
+            if (!isDriveHost && !isBareId) return '';
+            const id = driveFileId(value);
+            if (!id) return '';
+            // Google Drive menolak (403) <video> dari situs lain pada drive.usercontent,
+            // jadi video diputar lewat Google Drive API (perlu GOOGLE_API_KEY di config.js).
+            if (GOOGLE_API_KEY) {
+                return 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) +
+                    '?alt=media&supportsAllDrives=true&key=' + encodeURIComponent(GOOGLE_API_KEY);
+            }
+            const key = value.match(/[?&]resourcekey=([^&#]+)/i);
+            return 'https://drive.usercontent.google.com/download?id=' + encodeURIComponent(id) +
+                '&export=download&confirm=t' + (key ? '&resourcekey=' + key[1] : '');
+        }
+
         function videoSource(item) {
             const raw = typeof item === 'string'
                 ? item
-                : (item && (item.src || item.path || item.url || item.video)) || '';
+                : (item && (item.src || item.path || item.url || item.video || item.link)) || '';
             const value = String(raw).trim();
             if (!value) return '';
+            const drive = driveVideoUrl(value);
+            if (drive) return drive;
             try { return new URL(value, document.baseURI).href; }
             catch (e) { return ''; }
         }
@@ -2633,6 +2677,7 @@
         }
 
         function requestVideoPlay(video, token) {
+            if (state.adzanPlaying) return;
             if (token !== state.videoLoadToken || !video.src) return;
             video.muted = true;
             video.defaultMuted = true;
@@ -2650,13 +2695,15 @@
         }
 
         function playVideo(index) {
+            if (state.adzanPlaying) return;
             const video = $('broadcastVideo');
             const list = state.videos;
             const token = ++state.videoLoadToken;
             video.pause();
             video.removeAttribute('src');
             video.removeAttribute('controls');
-            video.loop = list.length === 1;
+            // Dengan playlist Sheet, video tunggal tidak di-loop agar playlist bisa dicek ulang.
+            video.loop = list.length === 1 && !VIDEO_SHEET_URL;
             if (!list.length) {
                 video.load();
                 return;
@@ -2689,6 +2736,7 @@
         }
 
         function playLiveStream() {
+            if (state.adzanPlaying) return;
             const video = $('broadcastVideo');
             const token = ++state.videoLoadToken;
             stopLiveHls();
@@ -2734,16 +2782,19 @@
                 state.hls = hls;
                 hls.loadSource(LIVE_STREAM_URL);
                 hls.attachMedia(video);
-                hls.on(window.Hls.Events.MANIFEST_PARSED, () => requestVideoPlay(video, token));
+                let networkErrors = 0;
+                hls.on(window.Hls.Events.MANIFEST_PARSED, () => { networkErrors = 0; requestVideoPlay(video, token); });
                 hls.on(window.Hls.Events.ERROR, (_event, data) => {
                     if (!data || !data.fatal || state.hls !== hls) return;
                     console.error('Gangguan siaran OTT TVRI Bengkulu:', data.type, data.details);
                     if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
-                        hls.startLoad();
+                        if (++networkErrors > 4) { stopLiveHls(); liveFailed('jaringan'); return; }
+                        setTimeout(() => { if (state.hls === hls) hls.startLoad(); }, 3000);
                     } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
                         hls.recoverMediaError();
                     } else {
                         stopLiveHls();
+                        liveFailed(data.details || 'HLS');
                     }
                 });
                 return;
@@ -2752,22 +2803,130 @@
             console.error('Browser ini tidak mendukung HLS. Pastikan HLS.js berhasil dimuat atau gunakan browser dengan dukungan HLS native.');
         }
 
-        function initializeVideoSource() {
-            if (VIDEO_SOURCE_MODE === 'live') {
+        // "live"  = siaran OTT TVRI Bengkulu (HLS).
+        // "repo"  = playlist video (Google Sheet → link Drive, cadangan videos.json).
+        function normalizeVideoMode(value) {
+            const v = String(value || '').trim().toLowerCase();
+            if (!v) return '';
+            if (/live|siaran|langsung|ott|streaming|tv/.test(v)) return 'live';
+            if (/drive|playlist|video|repo|rekaman|sheet|github/.test(v)) return 'repo';
+            return '';
+        }
+
+        const LIVE_RETRY_MS = 5 * 60 * 1000;
+        function liveFailed(reason) {
+            if (VIDEO_SOURCE_MODE !== 'live') return;
+            console.warn('Siaran live gagal (' + reason + '); sementara memutar playlist video, dicoba lagi 5 menit.');
+            state.liveFailedAt = Date.now();
+            applyVideoSource('repo', true);
+        }
+
+        function applyVideoSource(mode, keepDesired) {
+            const next = normalizeVideoMode(mode) || 'repo';
+            if (!keepDesired) state.desiredVideoMode = next;
+            if (next === VIDEO_SOURCE_MODE && state.videoSourceStarted) return;
+            VIDEO_SOURCE_MODE = next;
+            state.videoSourceStarted = true;
+            if (next === 'live') {
                 playLiveStream();
-            } else if (VIDEO_SOURCE_MODE === 'repo') {
-                loadVideoManifest();
             } else {
-                console.error('VIDEO_SOURCE_MODE tidak valid. Gunakan "repo" atau "live".');
+                stopLiveHls();
+                state.videos = [];
+                state.videoSignature = '';
+                state.videoIndex = 0;
                 loadVideoManifest();
             }
         }
 
+        const VIDEO_SETTINGS_SHEET_NAME = (window.TVRI_CONFIG && window.TVRI_CONFIG.VIDEO_SETTINGS_SHEET_NAME || 'Pengaturan').trim();
+        const VIDEO_SETTINGS_REFRESH_MS = 60 * 1000;
+        const VIDEO_MODE_KEY = /^(sumber\s*video|video\s*source|mode\s*video|sumber)$/i;
+        const PRAYER_KEY = /^(jadwal\s*s[h]?[oa]lat|s[h]?[oa]lat|jadwal\s*imsak[iy]*ah|imsak[iy]*ah|jadwal\s*sholat\s*&?\s*imsak[iy]*ah)$/i;
+        const LIVE_URL_KEY = /^(link\s*live|url\s*live|link\s*siaran|url\s*siaran|live\s*url|link\s*streaming)$/i;
+
+        // Baca tab "Pengaturan": cari sel "Sumber Video", nilainya di sel kanannya
+        // (atau di bawahnya bila ditulis sebagai header kolom).
+        async function fetchVideoModeSetting() {
+            const id = (VIDEO_SHEET_URL.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/) || [])[1];
+            if (!id || /\/d\/e\//.test(VIDEO_SHEET_URL)) return '';
+            const url = new URL('https://docs.google.com/spreadsheets/d/' + id + '/gviz/tq');
+            url.searchParams.set('tqx', 'out:csv');
+            url.searchParams.set('sheet', VIDEO_SETTINGS_SHEET_NAME);
+            url.searchParams.set('_', String(Date.now()));
+            const response = await fetch(url.toString(), { cache: 'no-store' });
+            if (!response.ok) throw new Error('Pengaturan HTTP ' + response.status);
+            const rows = parseCsv(await response.text());
+            const lookup = (pattern, accept) => {
+                for (let r = 0; r < rows.length; r++) {
+                    for (let c = 0; c < rows[r].length; c++) {
+                        if (!pattern.test(String(rows[r][c] || '').trim())) continue;
+                        const isKey = v => [VIDEO_MODE_KEY, LIVE_URL_KEY, PRAYER_KEY].some(k => k.test(String(v || '').trim()));
+                        const right = rows[r].slice(c + 1).find(v => String(v || '').trim() && !isKey(v));
+                        const below = rows[r + 1] ? rows[r + 1][c] : '';
+                        return accept(right) || accept(below) || '';
+                    }
+                }
+                return '';
+            };
+            const liveUrl = lookup(LIVE_URL_KEY, v => /^https:\/\//i.test(String(v || '').trim()) ? String(v).trim() : '');
+            if (liveUrl && liveUrl !== LIVE_STREAM_URL) {
+                LIVE_STREAM_URL = liveUrl;
+                if (VIDEO_SOURCE_MODE === 'live' && state.videoSourceStarted) playLiveStream();
+            }
+            const prayer = lookup(PRAYER_KEY, normalizeOnOff);
+            if (prayer) setPrayerBarVisible(prayer === 'on');
+            return lookup(VIDEO_MODE_KEY, normalizeVideoMode);
+        }
+
+        // Aktif / Tidak Aktif (juga Ya/Tidak, On/Off, Tampil/Sembunyi).
+        function normalizeOnOff(value) {
+            const v = String(value || '').trim().toLowerCase();
+            if (!v) return '';
+            if (/(tidak|non|off|false|^0$|^no$|sembunyi|mati|hide|nonaktif)/.test(v)) return 'off';
+            if (/(aktif|^ya$|^on$|tampil|true|^1$|^yes$|active|show|hidup)/.test(v)) return 'on';
+            return '';
+        }
+
+        function setPrayerBarVisible(visible) {
+            const bar = document.getElementById('prayerBar');
+            if (bar && bar.hidden === visible) bar.hidden = !visible;
+        }
+
+        async function refreshVideoModeSetting() {
+            try {
+                const mode = (await fetchVideoModeSetting()) || state.desiredVideoMode;
+                if (!mode) return;
+                if (mode === 'live' && VIDEO_SOURCE_MODE !== 'live') {
+                    if (Date.now() - (state.liveFailedAt || 0) < LIVE_RETRY_MS) { state.desiredVideoMode = 'live'; return; }
+                    console.info('Sumber video: live');
+                    applyVideoSource('live');
+                } else if (mode !== VIDEO_SOURCE_MODE || mode !== state.desiredVideoMode) {
+                    console.info('Sumber video diganti dari Sheet:', mode);
+                    applyVideoSource(mode);
+                }
+            } catch (error) {
+                console.warn('Pengaturan sumber video tidak dapat dibaca:', error);
+            }
+        }
+
+        async function initializeVideoSource() {
+            let mode = VIDEO_SOURCE_MODE;
+            try {
+                mode = (await fetchVideoModeSetting()) || mode;
+            } catch (error) {
+                console.warn('Pengaturan sumber video tidak dapat dibaca, memakai config.js:', error);
+            }
+            applyVideoSource(mode);
+            setInterval(refreshVideoModeSetting, VIDEO_SETTINGS_REFRESH_MS);
+        }
+
         function setVideoPlaylist(entries) {
+            if (VIDEO_SOURCE_MODE !== 'repo') return;
             const next = (Array.isArray(entries) ? entries : [])
                 .filter(item => !!videoSource(item));
             const newKey = videoKey(next);
             if (newKey === state.videoSignature) return;
+            if (state.adzanPlaying) { state.videos = next; state.videoSignature = newKey; state.videoIndex = 0; return; }
             const oldCurrent = state.videos[state.videoIndex];
             const oldSrc = oldCurrent ? videoSource(oldCurrent) : '';
             const keep = oldSrc ? next.findIndex(item => videoSource(item) === oldSrc) : -1;
@@ -2778,44 +2937,318 @@
             } else if (keep >= 0) {
                 state.videoIndex = keep;
                 const video = $('broadcastVideo');
-                video.loop = next.length === 1;
+                video.loop = next.length === 1 && !VIDEO_SHEET_URL;
                 if (video.paused) requestVideoPlay(video, state.videoLoadToken);
             } else {
                 playVideo(0);
             }
         }
 
+        // Playlist dari Google Sheets (config.js → VIDEO_SHEET_URL). Menambah video
+        // cukup dengan menambah baris berisi link Google Drive di Sheet; repo tidak perlu diubah.
+
+        function videoSheetCsvUrl(raw) {
+            const value = String(raw || '').trim();
+            if (!value) return '';
+            // Link "Publikasikan ke web" format CSV dipakai apa adanya.
+            if (/\/spreadsheets\/d\/e\//.test(value) || /[?&]output=csv/i.test(value)) return value;
+            const id = (value.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/) || [])[1] ||
+                (/^[a-zA-Z0-9_-]{25,}$/.test(value) ? value : '');
+            if (!id) return value;
+            const url = new URL('https://docs.google.com/spreadsheets/d/' + id + '/gviz/tq');
+            url.searchParams.set('tqx', 'out:csv');
+            if (VIDEO_SHEET_NAME) {
+                url.searchParams.set('sheet', VIDEO_SHEET_NAME);
+            } else {
+                const gid = (value.match(/[#?&]gid=(\d+)/) || [])[1];
+                if (gid) url.searchParams.set('gid', gid);
+            }
+            return url.toString();
+        }
+
+        function parseCsv(text) {
+            const rows = [];
+            let row = [], cell = '', quoted = false;
+            const src = String(text || '').replace(/^﻿/, '');
+            for (let i = 0; i < src.length; i++) {
+                const ch = src[i];
+                if (quoted) {
+                    if (ch === '"' && src[i + 1] === '"') { cell += '"'; i++; }
+                    else if (ch === '"') quoted = false;
+                    else cell += ch;
+                } else if (ch === '"') quoted = true;
+                else if (ch === ',') { row.push(cell); cell = ''; }
+                else if (ch === '\n' || ch === '\r') {
+                    if (ch === '\r' && src[i + 1] === '\n') i++;
+                    row.push(cell); rows.push(row); row = []; cell = '';
+                } else cell += ch;
+            }
+            if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+            return rows.filter(r => r.some(c => String(c).trim()));
+        }
+
+        function looksLikeVideoLink(value) {
+            const v = String(value || '').trim();
+            return /^https?:\/\//i.test(v) || /^videos\//i.test(v);
+        }
+
+        // Kolom yang dikenali: link (Link/URL/Video/Src/Tautan), nama (Name/Nama/Judul),
+        // dan opsional Aktif/Status (isi TIDAK/Nonaktif/NO/FALSE untuk melewati video).
+        function videosFromSheetRows(rows) {
+            if (!rows.length) return [];
+            const header = rows[0].map(h => String(h).trim().toLowerCase());
+            const find = names => header.findIndex(h => names.some(n => h === n || h.includes(n)));
+            let linkCol = find(['link', 'url', 'video', 'src', 'tautan']);
+            const nameCol = find(['name', 'nama', 'judul', 'title']);
+            const activeCol = find(['aktif', 'active', 'tampil', 'status']);
+            let body = rows.slice(1);
+            if (linkCol < 0 || looksLikeVideoLink(rows[0][linkCol])) {
+                // Tanpa header: ambil sel pertama yang berisi link pada tiap baris.
+                linkCol = -1;
+                body = rows;
+            }
+            return body.map(r => {
+                const link = linkCol >= 0
+                    ? String(r[linkCol] || '').trim()
+                    : String(r.find(looksLikeVideoLink) || '').trim();
+                const name = nameCol >= 0 ? String(r[nameCol] || '').trim() : '';
+                const active = activeCol >= 0 ? String(r[activeCol] || '').trim().toLowerCase() : '';
+                if (!link || /^(tidak|no|false|0|n|off|nonaktif|non-aktif|non aktif|tidak aktif|inactive|disabled|draft|arsip)$/.test(active)) return null;
+                return { src: link, name };
+            }).filter(Boolean);
+        }
+
+        async function fetchSheetVideos() {
+            const url = videoSheetCsvUrl(VIDEO_SHEET_URL);
+            if (!url) return null;
+            const response = await fetch(url + (url.includes('?') ? '&' : '?') + '_=' + Date.now(), { cache: 'no-store' });
+            if (!response.ok) throw new Error('Sheet video HTTP ' + response.status);
+            const text = await response.text();
+            if (/^\s*</.test(text)) throw new Error('Sheet video tidak publik (pastikan dibagikan "Siapa saja yang memiliki link").');
+            return videosFromSheetRows(parseCsv(text));
+        }
+
+        async function fetchRepoVideos() {
+            const response = await fetch(VIDEO_MANIFEST_URL + '?_=' + Date.now(), { cache: 'no-store' });
+            if (!response.ok) throw new Error('videos.json HTTP ' + response.status);
+            const data = await response.json();
+            return Array.isArray(data) ? data : (Array.isArray(data.videos) ? data.videos : []);
+        }
+
         async function loadVideoManifest() {
             if (state.videosLoading) return;
             state.videosLoading = true;
             try {
-                const response = await fetch(VIDEO_MANIFEST_URL + '?_=' + Date.now(), { cache: 'no-store' });
-                if (!response.ok) throw new Error('videos.json HTTP ' + response.status);
-                const data = await response.json();
-                const entries = Array.isArray(data) ? data : (Array.isArray(data.videos) ? data.videos : []);
+                let entries = null;
+                if (VIDEO_SHEET_URL) {
+                    try {
+                        entries = await fetchSheetVideos();
+                        if (entries && !GOOGLE_API_KEY) {
+                            const playable = entries.filter(item => !driveVideoUrl(String(item.src || '')));
+                            if (playable.length !== entries.length) {
+                                console.warn('Video Google Drive dilewati: isi GOOGLE_API_KEY di config.js agar video Drive bisa diputar.');
+                            }
+                            entries = playable;
+                        }
+                        if (entries && !entries.length) {
+                            console.warn('Sheet video kosong; memakai videos.json.');
+                            entries = null;
+                        }
+                    } catch (error) {
+                        console.error('Gagal membaca playlist dari Google Sheets, memakai videos.json:', error);
+                        entries = null;
+                    }
+                }
+                if (entries) {
+                    await resolveDriveFileNames(entries);
+                    entries = splitAdzanVideos(entries);
+                    if (!entries.length) entries = null;
+                }
+                if (!entries) entries = (await fetchRepoVideos()).filter(item => !adzanKeyFromName(item && item.name));
                 setVideoPlaylist(entries);
             } catch (error) {
-                console.error('Gagal membaca videos.json:', error);
+                console.error('Gagal membaca playlist video:', error);
             } finally {
                 state.videosLoading = false;
             }
         }
 
-        $('broadcastVideo').addEventListener('ended', () => {
-            if (VIDEO_SOURCE_MODE === 'repo' && state.videos.length > 1) {
-                playVideo((state.videoIndex + 1) % state.videos.length);
+        // ===== Video adzan =====
+        // Video di Sheet yang namanya "Adzan Maghrib" (juga Subuh/Dzuhur/Ashar/Isya)
+        // tidak ikut playlist biasa; diputar otomatis tepat pada waktu sholatnya
+        // (jadwal Kemenag di bar jadwal sholat), lalu tayangan sebelumnya dilanjutkan.
+        // Video berstatus Tidak Aktif sudah tersaring oleh videosFromSheetRows.
+        const ADZAN_WINDOW_MINUTES = 3;      // masih diputar bila halaman baru terbuka ≤3 menit setelah waktu sholat
+        const ADZAN_MAX_MS = 15 * 60 * 1000; // pengaman: kembali ke tayangan biasa setelah 15 menit
+        const ADZAN_ALIASES = {
+            subuh: /s[h]?ubuh|fajr/, dzuhur: /d?[zh]?[zd]?uhu?r|zuhur|lohor/, ashar: /ash?ar|asr/,
+            maghrib: /magh?rib/, isya: /isy?a/
+        };
+        state.adzanVideos = {};
+
+        // Nama file di Google Drive (lewat Drive API, di-cache) ikut dicek selain kolom Name.
+        const driveNameCache = {};
+        async function resolveDriveFileNames(entries) {
+            if (!GOOGLE_API_KEY) return;
+            const jobs = (entries || []).map(async item => {
+                const raw = String(item && item.src || '');
+                if (!driveVideoUrl(raw)) return;
+                const id = driveFileId(raw);
+                if (!id) return;
+                if (!(id in driveNameCache)) {
+                    driveNameCache[id] = '';
+                    try {
+                        const ctrl = new AbortController();
+                        const t = setTimeout(() => ctrl.abort(), 8000);
+                        const res = await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) +
+                            '?fields=name&supportsAllDrives=true&key=' + encodeURIComponent(GOOGLE_API_KEY), { signal: ctrl.signal });
+                        clearTimeout(t);
+                        if (res.ok) driveNameCache[id] = String((await res.json()).name || '');
+                    } catch (e) { /* abaikan; cukup pakai kolom Name */ }
+                }
+                if (driveNameCache[id]) item.fileName = driveNameCache[id];
+            });
+            await Promise.all(jobs);
+        }
+
+        function adzanKeyFromItem(item) {
+            return adzanKeyFromName(item && item.name) || adzanKeyFromName(item && item.fileName);
+        }
+
+        function adzanKeyFromName(name) {
+            const n = String(name || '').toLowerCase();
+            if (!/(adzan|azan|adhan|azdan)/.test(n)) return '';
+            const rest = n.replace(/.*?(adzan|azan|adhan|azdan)/, '');
+            return Object.keys(ADZAN_ALIASES).find(k => ADZAN_ALIASES[k].test(rest)) || '';
+        }
+
+        function splitAdzanVideos(entries) {
+            const adzan = {};
+            const normal = [];
+            (entries || []).forEach(item => {
+                const key = adzanKeyFromItem(item);
+                if (key) { if (!adzan[key]) adzan[key] = item; }
+                else normal.push(item);
+            });
+            state.adzanVideos = adzan;
+            return normal;
+        }
+
+        async function loadAdzanVideos() {
+            if (!VIDEO_SHEET_URL) return;
+            try {
+                let entries = await fetchSheetVideos();
+                if (entries && !GOOGLE_API_KEY) entries = entries.filter(item => !driveVideoUrl(String(item.src || '')));
+                if (entries) { await resolveDriveFileNames(entries); splitAdzanVideos(entries); }
+            } catch (error) {
+                console.warn('Daftar video adzan tidak dapat dibaca:', error);
             }
+        }
+
+        function adzanMinutes(hhmm) {
+            const m = String(hhmm || '').match(/(\d{1,2})[:.](\d{2})/);
+            return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+        }
+
+        function playAdzan(key) {
+            const item = state.adzanVideos[key];
+            const src = item && videoSource(item);
+            if (!src) return;
+            const video = $('broadcastVideo');
+            stopLiveHls();
+            state.adzanPlaying = key;
+            const token = ++state.videoLoadToken;
+            console.info('Memutar video adzan:', key, item.name);
+            video.pause();
+            video.loop = false;
+            video.src = src;
+            video.load();
+            // Coba dengan suara; bila browser menolak autoplay bersuara, putar tanpa suara.
+            const start = () => {
+                if (token !== state.videoLoadToken || !state.adzanPlaying) return;
+                video.muted = false;
+                video.defaultMuted = false;
+                video.removeAttribute('muted');
+                const p = video.play();
+                if (p && p.catch) p.catch(() => { video.muted = true; video.play().catch(() => {}); });
+            };
+            video.addEventListener('canplay', start, { once: true });
+            setTimeout(start, 800);
+            clearTimeout(state.adzanSafetyTimer);
+            state.adzanSafetyTimer = setTimeout(() => finishAdzan('batas waktu'), ADZAN_MAX_MS);
+        }
+
+        function finishAdzan(reason) {
+            if (!state.adzanPlaying) return;
+            console.info('Video adzan berakhir (' + reason + '); melanjutkan tayangan.');
+            clearTimeout(state.adzanSafetyTimer);
+            state.adzanPlaying = false;
+            const video = $('broadcastVideo');
+            video.muted = true;
+            video.defaultMuted = true;
+            if (VIDEO_SOURCE_MODE === 'live') {
+                playLiveStream();
+            } else if (state.videos.length) {
+                playVideo(state.videoIndex || 0);
+            } else {
+                loadVideoManifest();
+            }
+        }
+
+        function checkAdzanSchedule() {
+            const info = window.TVRI_PRAYER_TODAY;
+            if (!info || !info.times || state.adzanPlaying) return;
+            const now = jakartaParts();
+            if (info.dateKey !== now.dateKey) return;
+            const nowMin = now.hour * 60 + now.minute;
+            for (const key of Object.keys(state.adzanVideos)) {
+                const t = adzanMinutes(info.times[key]);
+                const doneKey = now.dateKey + ':' + key;
+                if (Number.isFinite(t) && nowMin >= t && nowMin < t + ADZAN_WINDOW_MINUTES && state.adzanDone !== doneKey) {
+                    state.adzanDone = doneKey;
+                    playAdzan(key);
+                    break;
+                }
+            }
+        }
+
+        async function advanceVideo() {
+            if (VIDEO_SOURCE_MODE !== 'repo' || !state.videos.length) return;
+            const next = (state.videoIndex + 1) % state.videos.length;
+            if (next === 0) {
+                // Satu putaran selesai: ambil ulang playlist agar video baru di Sheet
+                // ikut diputar tanpa me-reload halaman.
+                await loadVideoManifest();
+                playVideo(0);
+                return;
+            }
+            playVideo(next);
+        }
+
+        $('broadcastVideo').addEventListener('ended', () => {
+            if (state.adzanPlaying) { finishAdzan('selesai'); return; }
+            if (VIDEO_SOURCE_MODE === 'repo' && (state.videos.length > 1 || VIDEO_SHEET_URL)) advanceVideo();
         });
+        let videoErrorTimer = null;
         $('broadcastVideo').addEventListener('error', () => {
             const video = $('broadcastVideo');
             const code = video.error && video.error.code;
             console.error('Media video gagal dimuat:', code, video.currentSrc);
+            if (state.adzanPlaying) { finishAdzan('gagal dimuat'); return; }
+            if (VIDEO_SOURCE_MODE === 'live' && !state.hls) { liveFailed('media ' + code); return; }
             if (VIDEO_SOURCE_MODE === 'repo') {
-                console.warn('Jika file video >100 MB dan disimpan sebagai file Git biasa di GitHub, file tersebut tidak dapat dilayani oleh repositori GitHub Pages. Gunakan versi <100 MB atau sumber eksternal seperti GitHub Release asset / object storage.');
+                if (/drive\.usercontent\.google\.com|googleapis\.com\/drive/.test(video.currentSrc || '')) {
+                    console.warn(GOOGLE_API_KEY ? 'Video Google Drive gagal diputar. Pastikan file dibagikan "Siapa saja yang memiliki link", formatnya MP4 (H.264/AAC), dan API key mengizinkan Google Drive API untuk domain ini.' : 'Video Google Drive butuh GOOGLE_API_KEY di config.js (Google Drive memblokir pemutaran langsung dari situs lain).');
+                } else {
+                    console.warn('Jika file video >100 MB dan disimpan sebagai file Git biasa di GitHub, file tersebut tidak dapat dilayani oleh repositori GitHub Pages. Gunakan versi <100 MB atau sumber eksternal seperti Google Drive.');
+                }
+                // Lewati video yang rusak agar playlist tidak berhenti.
+                clearTimeout(videoErrorTimer);
+                videoErrorTimer = setTimeout(advanceVideo, state.videos.length > 1 ? 3000 : 30000);
             }
         });
         document.addEventListener('visibilitychange', () => {
-            if (!document.hidden) requestVideoPlay($('broadcastVideo'), state.videoLoadToken);
+            if (!document.hidden && !state.adzanPlaying) requestVideoPlay($('broadcastVideo'), state.videoLoadToken);
         });
 
         function normalizeRunningTexts(value) {
@@ -3080,6 +3513,9 @@
         }, 1000);
         loadData();
         initializeVideoSource();
+        loadAdzanVideos();
+        setInterval(loadAdzanVideos, 5 * 60 * 1000);
+        setInterval(checkAdzanSchedule, 5000);
         loadWeather();
         setInterval(loadWeather, BMKG_REFRESH_MS);
     </script>
@@ -3584,6 +4020,275 @@
 }
 </style>
 
+
+<style id="BUDGET-TV-FIX">
+/* Anggaran: teks & lingkaran persentase memakai flex (aman untuk browser TV lama
+   yang belum mendukung inset/aspect-ratio), sehingga tidak pernah saling menimpa.
+   Ukuran ikut lebar layar sampai TV 4K. */
+.screen .bar .weather-panel #budgetView {
+    display: -webkit-box !important;
+    display: -webkit-flex !important;
+    display: flex !important;
+    -webkit-box-orient: horizontal !important;
+    -webkit-flex-direction: row !important;
+    flex-direction: row !important;
+    -webkit-box-align: center !important;
+    -webkit-align-items: center !important;
+    align-items: center !important;
+    position: relative !important;
+    width: 100% !important;
+    height: 100% !important;
+    padding: 0 .4vw !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+}
+.screen .bar .weather-panel #budgetView .budget-info {
+    position: static !important;
+    left: auto !important; right: auto !important; top: auto !important; bottom: auto !important;
+    -webkit-transform: none !important;
+    transform: none !important;
+    -webkit-box-flex: 1 !important;
+    -webkit-flex: 1 1 0% !important;
+    flex: 1 1 0% !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    margin: 0 .9vw 0 0 !important;
+    display: block !important;
+    overflow: hidden !important;
+}
+.screen .bar .weather-panel #budgetView .budget-title,
+.screen .bar .weather-panel #budgetView .budget-amount,
+.screen .bar .weather-panel #budgetView .budget-pagu {
+    display: block !important;
+    width: auto !important;
+    max-width: 100% !important;
+    margin: 0 0 .18vw 0 !important;
+    white-space: normal !important;
+    overflow-wrap: break-word !important;
+    word-wrap: break-word !important;
+}
+.screen .bar .weather-panel #budgetView .budget-title { font-size: 9px !important; font-size: clamp(8px, .62vw, 26px) !important; line-height: 1.15 !important; }
+.screen .bar .weather-panel #budgetView .budget-amount { font-size: 12px !important; font-size: clamp(11px, 1vw, 40px) !important; line-height: 1.1 !important; }
+.screen .bar .weather-panel #budgetView .budget-pagu { font-size: 9px !important; font-size: clamp(8px, .56vw, 22px) !important; line-height: 1.15 !important; margin-bottom: 0 !important; }
+.screen .bar .weather-panel #budgetView .budget-chart-container {
+    position: relative !important;
+    left: auto !important; right: auto !important; top: auto !important; bottom: auto !important;
+    -webkit-transform: none !important;
+    transform: none !important;
+    -webkit-box-flex: 0 !important;
+    -webkit-flex: 0 0 auto !important;
+    flex: 0 0 auto !important;
+    width: 60px !important; height: 60px !important;
+    width: clamp(48px, 4.4vw, 170px) !important;
+    height: clamp(48px, 4.4vw, 170px) !important;
+    margin: 0 !important;
+}
+.screen .bar .weather-panel #budgetView .budget-svg {
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+}
+.screen .bar .weather-panel #budgetView .budget-center-text {
+    position: absolute !important;
+    top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    display: -webkit-box !important;
+    display: -webkit-flex !important;
+    display: flex !important;
+    -webkit-box-align: center !important;
+    -webkit-align-items: center !important;
+    align-items: center !important;
+    -webkit-box-pack: center !important;
+    -webkit-justify-content: center !important;
+    justify-content: center !important;
+    white-space: nowrap !important;
+    font-size: 11px !important;
+    font-size: clamp(9px, .7vw, 28px) !important;
+    -webkit-transform: none !important;
+    transform: none !important;
+}
+</style>
+
+<style id="PRAYER-BAR">
+/* Jadwal sholat & imsakiyah di header, di samping logo TVRI. */
+.screen .header .prayer-bar {
+    --prayer-bg: #fdbb79;
+    --prayer-ink: #111;
+    --prayer-green: #0b8a3c;
+    --prayer-notch: clamp(10px, 1vw, 18px);
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 78%;
+    margin: 0 clamp(10px, 1.4vw, 26px);
+    display: flex;
+    align-items: stretch;
+    gap: clamp(3px, .4vw, 10px);
+    padding: 0 calc(var(--prayer-notch) + clamp(2px, .3vw, 8px));
+    background: var(--prayer-bg);
+    color: var(--prayer-ink);
+    clip-path: polygon(0 50%, var(--prayer-notch) 0, calc(100% - var(--prayer-notch)) 0, 100% 50%, calc(100% - var(--prayer-notch)) 100%, var(--prayer-notch) 100%);
+    font-family: Roboto, Arial, "Segoe UI", sans-serif;
+}
+.prayer-bar[hidden] { display: none !important; }
+.prayer-bar .prayer-star {
+    flex: 0 0 auto;
+    align-self: center;
+    width: clamp(14px, 1.5vw, 32px);
+    height: clamp(14px, 1.5vw, 32px);
+    color: var(--prayer-green);
+}
+.prayer-bar .prayer-cells {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.prayer-bar .prayer-cell {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    min-width: 0;
+    padding: 0 clamp(2px, .25vw, 8px);
+    line-height: 1;
+    transition: background .4s, color .4s;
+}
+.prayer-bar .prayer-name {
+    font-size: clamp(7px, .62vw, 13px);
+    font-weight: 700;
+    letter-spacing: .02em;
+    margin-bottom: .2em;
+}
+.prayer-bar .prayer-time {
+    font-size: clamp(11px, 1.2vw, 26px);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.prayer-bar .prayer-cell.is-active {
+    background: var(--prayer-green);
+    color: #fff;
+}
+.prayer-bar .prayer-title {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    line-height: 1.15;
+    white-space: nowrap;
+}
+.prayer-bar .prayer-title span {
+    font-size: clamp(5px, .42vw, 9px);
+    font-weight: 700;
+    letter-spacing: .18em;
+}
+.prayer-bar .prayer-title strong {
+    font-size: clamp(8px, .78vw, 16px);
+    font-weight: 600;
+}
+/* Layar sempit: sembunyikan ornamen agar angka tetap terbaca. */
+@media (max-width: 1100px) {
+    .prayer-bar .prayer-star:not(:first-child),
+    .prayer-bar .prayer-title { display: none; }
+}
+</style>
+<script id="prayer-schedule">
+(function () {
+    // Jadwal sholat resmi Kemenag via api.myquran.com. Kota Bengkulu = 0710.
+    const cfg = window.TVRI_CONFIG || {};
+    const CITY_ID = String(cfg.PRAYER_CITY_ID || '0710');
+    const CITY_NAME = String(cfg.PRAYER_CITY_NAME || 'KOTA BENGKULU');
+    const KEYS = ['imsak', 'subuh', 'dzuhur', 'ashar', 'maghrib', 'isya'];
+    const CACHE_KEY = 'tvriPrayerScheduleV1';
+    const TZ = 'Asia/Jakarta';
+    let month = null;      // { key: 'YYYY-MM', days: { 'YYYY-MM-DD': {...} } }
+    let loadingKey = '';
+    let retryAt = 0;
+
+    function nowParts() {
+        const values = {};
+        new Intl.DateTimeFormat('en-US', {
+            timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+        }).formatToParts(new Date()).forEach(p => { if (p.type !== 'literal') values[p.type] = p.value; });
+        return {
+            year: values.year, month: values.month,
+            dateKey: `${values.year}-${values.month}-${values.day}`,
+            minutes: (Number(values.hour) % 24) * 60 + Number(values.minute)
+        };
+    }
+
+    function toMinutes(hhmm) {
+        const m = String(hhmm || '').match(/(\d{1,2})[:.](\d{2})/);
+        return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+    }
+
+    function readCache() {
+        try { return JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); } catch (e) { return null; }
+    }
+    function writeCache(value) {
+        try { localStorage.setItem(CACHE_KEY, JSON.stringify(value)); } catch (e) { /* abaikan */ }
+    }
+
+    async function loadMonth(year, mm) {
+        const key = `${CITY_ID}:${year}-${mm}`;
+        if (loadingKey === key || Date.now() < retryAt) return;
+        loadingKey = key;
+        try {
+            const res = await fetch(`https://api.myquran.com/v2/sholat/jadwal/${encodeURIComponent(CITY_ID)}/${year}/${mm}`, { cache: 'no-store' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const json = await res.json();
+            const list = json && json.data && Array.isArray(json.data.jadwal) ? json.data.jadwal : [];
+            if (!list.length) throw new Error('jadwal kosong');
+            const days = {};
+            list.forEach(d => { if (d && d.date) days[d.date] = d; });
+            month = { key, days };
+            writeCache(month);
+            render();
+        } catch (error) {
+            console.warn('Jadwal sholat gagal dimuat, dicoba lagi 10 menit:', error);
+            retryAt = Date.now() + 10 * 60 * 1000;
+        } finally {
+            loadingKey = '';
+        }
+    }
+
+    function render() {
+        const bar = document.getElementById('prayerBar');
+        if (!bar) return;
+        const now = nowParts();
+        const key = `${CITY_ID}:${now.year}-${now.month}`;
+        if (!month || month.key !== key || !month.days[now.dateKey]) {
+            const cached = readCache();
+            if (cached && cached.key === key && cached.days && cached.days[now.dateKey]) month = cached;
+            else loadMonth(now.year, now.month);
+        }
+        const today = month && month.days && month.days[now.dateKey];
+        const city = document.getElementById('prayerCity');
+        if (city) city.textContent = CITY_NAME;
+        if (!today) return;
+        window.TVRI_PRAYER_TODAY = { dateKey: now.dateKey, times: today };
+
+        // Hijau = waktu sholat yang sudah masuk (terakhir yang sudah lewat).
+        // Setelah tengah malam sebelum imsak, Isya masih dianggap aktif.
+        let active = 'isya';
+        KEYS.forEach(k => { if (toMinutes(today[k]) <= now.minutes) active = k; });
+        KEYS.forEach(k => {
+            const el = document.getElementById('prayer-' + k);
+            if (el) el.textContent = String(today[k] || '--:--').replace(':', '.');
+            const cell = el && el.parentElement;
+            if (cell) cell.classList.toggle('is-active', k === active);
+        });
+    }
+
+    render();
+    setInterval(render, 15000);
+})();
+</script>
 </body>
 
 
