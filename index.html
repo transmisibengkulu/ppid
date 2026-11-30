@@ -2719,13 +2719,133 @@
             video.setAttribute('autoplay', '');
             video.setAttribute('playsinline', '');
             video.setAttribute('webkit-playsinline', '');
-            video.src = src;
-            video.load();
-            const onReady = () => requestVideoPlay(video, token);
-            video.addEventListener('canplay', onReady, { once: true });
-            // Sebagian WebView tidak mengirim canplay tepat waktu; play() juga
-            // dicoba setelah sumber dipasang. Error tetap ditangani di atas.
-            setTimeout(onReady, 500);
+            const startWith = url => {
+                if (token !== state.videoLoadToken || state.adzanPlaying) return;
+                video.src = url;
+                video.load();
+                const onReady = () => requestVideoPlay(video, token);
+                video.addEventListener('canplay', onReady, { once: true });
+                // Sebagian WebView tidak mengirim canplay tepat waktu; play() juga
+                // dicoba setelah sumber dipasang. Error tetap ditangani di atas.
+                setTimeout(onReady, 500);
+            };
+            if (isDriveApiUrl(src)) {
+                // Video Drive diunduh SEKALI lalu diputar dari cache browser,
+                // agar tidak diunduh ulang tiap putaran (memicu blokir Google).
+                resolveVideoUrl(src).then(startWith).catch(error => {
+                    if (token !== state.videoLoadToken) return;
+                    console.warn('Video Drive gagal diunduh:', error && error.message);
+                    handleDriveFailure();
+                });
+            } else {
+                startWith(src);
+            }
+        }
+
+        // ===== Cache video Google Drive =====
+        const VIDEO_CACHE_NAME = 'tvri-drive-video-v1';
+        const DRIVE_RETRY_MS = 15 * 60 * 1000;
+        const videoBlobUrls = {};
+        const videoDownloads = {};
+        state.driveBlockedUntil = 0;
+        state.driveFallbackUntil = 0;
+        state.driveFailures = 0;
+
+        function isDriveApiUrl(url) {
+            return /googleapis\.com\/drive\/v3\/files\//.test(String(url || ''));
+        }
+
+        function driveCacheKey(url) {
+            const m = String(url).match(/\/files\/([^?/]+)/);
+            return m ? location.origin + '/__tvri_video_cache__/' + m[1] : String(url);
+        }
+
+        async function openVideoCache() {
+            try { return ('caches' in window) ? await caches.open(VIDEO_CACHE_NAME) : null; }
+            catch (e) { return null; }
+        }
+
+        function resolveVideoUrl(url) {
+            if (!isDriveApiUrl(url)) return Promise.resolve(url);
+            const key = driveCacheKey(url);
+            if (videoBlobUrls[key]) return Promise.resolve(videoBlobUrls[key]);
+            if (videoDownloads[key]) return videoDownloads[key];
+            videoDownloads[key] = (async () => {
+                const cache = await openVideoCache();
+                let res = cache ? await cache.match(key) : null;
+                if (!res) {
+                    if (Date.now() < state.driveBlockedUntil) throw new Error('Google Drive sedang membatasi unduhan');
+                    let net;
+                    try {
+                        net = await fetch(url, { cache: 'no-store' });
+                    } catch (e) {
+                        // Halaman blokir Google tidak membawa header CORS → muncul sebagai error jaringan.
+                        state.driveBlockedUntil = Date.now() + DRIVE_RETRY_MS;
+                        throw new Error('Google Drive menolak/terputus');
+                    }
+                    const type = net.headers.get('content-type') || '';
+                    if (!net.ok || !/^video\//i.test(type)) {
+                        if (net.status === 403 || net.status === 429) state.driveBlockedUntil = Date.now() + DRIVE_RETRY_MS;
+                        throw new Error('Google Drive HTTP ' + net.status);
+                    }
+                    const blob = await net.blob();
+                    res = new Response(blob, { headers: { 'Content-Type': type } });
+                    if (cache) {
+                        try { await cache.put(key, res.clone()); }
+                        catch (e) { console.warn('Video tidak bisa disimpan ke cache browser:', e); }
+                    }
+                }
+                const objectUrl = URL.createObjectURL(await res.blob());
+                videoBlobUrls[key] = objectUrl;
+                return objectUrl;
+            })();
+            videoDownloads[key].then(() => { delete videoDownloads[key]; }, () => { delete videoDownloads[key]; });
+            return videoDownloads[key];
+        }
+
+        let videoPrefetchRunning = false;
+        async function prefetchVideos(items) {
+            if (videoPrefetchRunning) return;
+            videoPrefetchRunning = true;
+            try {
+                for (const item of items) {
+                    const src = videoSource(item);
+                    if (!isDriveApiUrl(src)) continue;
+                    try { await resolveVideoUrl(src); } catch (e) { break; }
+                }
+            } finally {
+                videoPrefetchRunning = false;
+            }
+        }
+
+        async function pruneVideoCache(items) {
+            const keep = new Set(items.map(videoSource).filter(isDriveApiUrl).map(driveCacheKey));
+            Object.keys(videoBlobUrls).forEach(key => {
+                if (!keep.has(key)) { URL.revokeObjectURL(videoBlobUrls[key]); delete videoBlobUrls[key]; }
+            });
+            const cache = await openVideoCache();
+            if (!cache) return;
+            for (const req of await cache.keys()) {
+                if (!keep.has(req.url)) await cache.delete(req);
+            }
+        }
+
+        function handleDriveFailure() {
+            state.driveFailures += 1;
+            const list = state.videos;
+            const allDrive = list.length && list.every(item => isDriveApiUrl(videoSource(item)));
+            if (allDrive && state.driveFailures >= list.length) {
+                // Semua video Drive gagal: putar video dari repo sementara, coba Drive lagi nanti.
+                console.warn('Video Drive belum bisa diunduh; sementara memutar videos.json dari repo.');
+                state.driveFallbackUntil = Date.now() + DRIVE_RETRY_MS;
+                state.driveFailures = 0;
+                fetchRepoVideos()
+                    .then(entries => setVideoPlaylist(entries.filter(item => !adzanKeyFromItem(item))))
+                    .catch(error => console.error('videos.json juga gagal dibaca:', error));
+                return;
+            }
+            clearTimeout(videoErrorTimer);
+            videoErrorTimer = setTimeout(advanceVideo, 3000);
         }
 
         function stopLiveHls() {
@@ -3040,7 +3160,7 @@
             state.videosLoading = true;
             try {
                 let entries = null;
-                if (VIDEO_SHEET_URL) {
+                if (VIDEO_SHEET_URL && Date.now() >= state.driveFallbackUntil) {
                     try {
                         entries = await fetchSheetVideos();
                         if (entries && !GOOGLE_API_KEY) {
@@ -3066,6 +3186,9 @@
                 }
                 if (!entries) entries = (await fetchRepoVideos()).filter(item => !adzanKeyFromName(item && item.name));
                 setVideoPlaylist(entries);
+                const cacheItems = entries.concat(Object.values(state.adzanVideos || {}));
+                pruneVideoCache(cacheItems).catch(() => {});
+                prefetchVideos(cacheItems);
             } catch (error) {
                 console.error('Gagal membaca playlist video:', error);
             } finally {
@@ -3161,8 +3284,14 @@
             console.info('Memutar video adzan:', key, item.name);
             video.pause();
             video.loop = false;
-            video.src = src;
-            video.load();
+            resolveVideoUrl(src).then(url => {
+                if (token !== state.videoLoadToken || !state.adzanPlaying) return;
+                video.src = url;
+                video.load();
+            }).catch(error => {
+                console.warn('Video adzan gagal diunduh:', error && error.message);
+                finishAdzan('gagal diunduh');
+            });
             // Coba dengan suara; bila browser menolak autoplay bersuara, putar tanpa suara.
             const start = () => {
                 if (token !== state.videoLoadToken || !state.adzanPlaying) return;
@@ -3230,6 +3359,7 @@
             if (VIDEO_SOURCE_MODE === 'repo' && (state.videos.length > 1 || VIDEO_SHEET_URL)) advanceVideo();
         });
         let videoErrorTimer = null;
+        $('broadcastVideo').addEventListener('playing', () => { if (!state.adzanPlaying) state.driveFailures = 0; });
         $('broadcastVideo').addEventListener('error', () => {
             const video = $('broadcastVideo');
             const code = video.error && video.error.code;

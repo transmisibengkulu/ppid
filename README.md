@@ -37,7 +37,7 @@
    - Edit key: *Application restrictions* = **Websites**, isi `https://transmisibengkulu.github.io/*`; *API restrictions* = **Google Drive API** saja.
    - Tempel key ke `GOOGLE_API_KEY` di `config.js`. Key ini memang terlihat publik di halaman, tetapi aman karena hanya bisa dipakai dari domain tersebut dan hanya untuk Drive API.
 
-Setelah itu, menambah/menghapus video cukup dengan mengubah baris di Sheet. Isi `TIDAK` pada kolom `Aktif` untuk melewati video tanpa menghapus barisnya. Display memeriksa ulang Sheet setiap kali satu putaran playlist selesai, jadi video baru ikut tampil tanpa me-reload halaman. Video yang gagal dimuat dilewati otomatis.
+Setelah itu, menambah/menghapus video cukup dengan mengubah baris di Sheet. Video Drive diunduh **sekali** lalu disimpan di cache browser TV dan diputar dari sana (tidak diunduh ulang tiap putaran — unduhan berulang memicu blokir "automated queries" dari Google). Bila Google Drive menolak unduhan, display sementara memutar `videos.json` dari repo dan mencoba Drive lagi setiap 15 menit. Isi `TIDAK` pada kolom `Aktif` untuk melewati video tanpa menghapus barisnya. Display memeriksa ulang Sheet setiap kali satu putaran playlist selesai, jadi video baru ikut tampil tanpa me-reload halaman. Video yang gagal dimuat dilewati otomatis.
 
 ## Format sheet
 ### Tabel tautan CSV
