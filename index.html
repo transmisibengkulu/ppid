@@ -4319,6 +4319,10 @@
     background: var(--prayer-green);
     color: #fff;
 }
+.prayer-bar .prayer-cell.is-next {
+    background: #ffe500;
+    color: #111;
+}
 .prayer-bar .prayer-title {
     flex: 0 0 auto;
     display: flex;
@@ -4437,11 +4441,16 @@
         // Setelah tengah malam sebelum imsak, Isya masih dianggap aktif.
         let active = 'isya';
         KEYS.forEach(k => { if (toMinutes(today[k]) <= now.minutes) active = k; });
+        // Kuning = jadwal berikutnya (setelah Isya: Imsak esok hari).
+        const upcoming = KEYS.find(k => toMinutes(today[k]) > now.minutes) || KEYS[0];
         KEYS.forEach(k => {
             const el = document.getElementById('prayer-' + k);
             if (el) el.textContent = String(today[k] || '--:--').replace(':', '.');
             const cell = el && el.parentElement;
-            if (cell) cell.classList.toggle('is-active', k === active);
+            if (cell) {
+                cell.classList.toggle('is-active', k === active);
+                cell.classList.toggle('is-next', k === upcoming && k !== active);
+            }
         });
         renderStatus(today, now);
     }
